@@ -71,15 +71,47 @@ attempts when testing the error dialog and retry flow.
 
 ## Hardware
 
-The device build reads NMEA 0183 data from the Cap's ATGM336H receiver through
-`/dev/ttyS0` at 115200 baud, 8N1. It enables Cap power through the
-`ext_5v_out` LED-class interface. The GPS app does not initialize the SX1262,
-use SPI, or change the LoRa reset pin.
+### Receiver sources (auto-detect)
+
+The device build reads NMEA 0183 through `/dev/ttyS0` at 8N1. It starts with
+the Cap LoRa-1262 receiver (115200, `ext_5v_out` power) exactly as the stock
+app does. If no bytes arrive for 6 seconds, it switches the Grove port to
+UART mode and powers the Grove rail, then reads a Grove Unit GPS:
+
+| Receiver | Port setup | Baud |
+|---|---|---|
+| Cap LoRa-1262 (ATGM336H) | Cap power via `ext_5v_out` | 115200 |
+| **Unit GPS v1.1 (U032-V11, AT6668)** | Grove 5 V on, GPIO4 low (UART) | **115200** |
+| Unit GPS v1.0 (U032, AT6558) | same Grove setup | 9600 (fallback after 4 s of silence) |
+
+The Details screen shows the detected receiver in the `UART` row, e.g.
+`UnitGPS1.1 ttyS0@115200`. Both Grove settings are restored when the app
+exits, so an I2C sensor can use the same port afterwards.
+
+Override the automatic behaviour with environment variables (set them in a
+wrapper or `/etc/zero-gps.conf` sourced by the launcher):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `CAP_GPS_SOURCE` | `auto` | `cap`, `grove`, or `auto` |
+| `CAP_GPS_UART_DEVICE` | `/dev/ttyS0` | UART device node |
+| `CAP_GPS_GROVE_SWITCH_MS` | `6000` | Silence before switching from Cap to Grove |
+| `CAP_GPS_GROVE_BAUD_PROBE_MS` | `4000` | Silence before trying 9600 on Grove |
+| `CAP_GPS_GROVE_POWER_PATH` | `/sys/class/leds/grove_5v_out/brightness` | Grove 5 V LED |
+| `CAP_GPS_GROVE_MUX_PATH` | `/sys/class/leds/grove_fun/brightness` | Grove I2C/UART mux LED |
+| `CAP_GPS_GROVE_MUX_UART_VALUE` | `0` | LED brightness that selects UART (GPIO4 low) |
+| `CAP_GPS_GROVE_GPIO_CHIP` | `/dev/gpiochip0` | Fallback chip if the mux LED is absent |
+| `CAP_GPS_GROVE_MUX_LINE` | `4` | Fallback GPIO line |
+| `CAP_GPS_MANAGE_GROVE_POWER` / `CAP_GPS_MANAGE_GROVE_MUX` | `true` | Set to `0` to leave hardware untouched |
+
+If your image exposes the mux with inverted LED polarity, set
+`CAP_GPS_GROVE_MUX_UART_VALUE=1`.
 
 The Debian package launches the hardware app as root through a non-interactive,
 command-specific sudo rule for members of the `gpio` group. The rule permits
-only the installed binary with no command arguments. This is currently needed
-for `ext_5v_out`; UART access alone normally works for members of `dialout`.
+only the installed binary with no command arguments. This is needed for
+`ext_5v_out` and `grove_5v_out`; UART access alone normally works for members
+of `dialout`.
 
 A cold fix can take about 30 seconds and usually requires a clear view of the
 sky. Hardware initialization errors are shown in the app.
@@ -102,7 +134,23 @@ To package natively on a CardputerZero instead, run:
 The generated package is written to `dist/`:
 
 ```text
-dist/m5cardputerzero-cap-lora-1262-gps_<version>_m5stack1_arm64.deb
+dist/m5cardputerzero-cap-lora-1262-gps_1.1.0-m5stack1_arm64.deb
 ```
+
+### Upgrading the stock GPS app
+
+The package name is **identical** to the stock app
+(`m5cardputerzero-cap-lora-1262-gps`), and this fork reports a higher version
+(`1.1.0-m5stack1`). So a normal install replaces the stock binary in place:
+
+```bash
+sudo dpkg -i dist/m5cardputerzero-cap-lora-1262-gps_1.1.0-m5stack1_arm64.deb
+```
+
+Check what is installed first with
+`dpkg -s m5cardputerzero-cap-lora-1262-gps | grep -E 'Package|Version'`.
+No Store action is needed; the Store will not upgrade it for you.
+Push a `v*` tag to run `.github/workflows/build-deb.yml`, which builds the same
+package in CI and publishes it as a release asset.
 
 See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for dependency licenses.

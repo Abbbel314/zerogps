@@ -8,8 +8,9 @@ HelpView::HelpView(lv_obj_t* parent)
       _title(std::make_unique<ui::TextLabel>(_panel->raw_ptr(), "GPS", ui::Frame{14, 10, 258, 20},
                                              &lv_font_montserrat_14, 0xE4E4E4)),
       _body(std::make_unique<ui::TextLabel>(_panel->raw_ptr(),
-                                            "Connect Cap LoRa-1262 to read GPS information.\n\n"
-                                            "F / X / Z / C: Switch between screens.",
+                                           "Cap LoRa-1262 or Grove Unit GPS\n"
+                                           "v1.1 supported (auto-detect).\n\n"
+                                           "F / X / Z / C: Switch screens.",
                                             ui::Frame{14, 37, 258, 82}, &lv_font_montserrat_14, 0xD6D9DC)),
       _footer(std::make_unique<ui::TextLabel>(_panel->raw_ptr(), "Fn+H / Esc: close", ui::Frame{14, 122, 258, 16},
                                               &lv_font_montserrat_10, 0x9A9FA5, LV_TEXT_ALIGN_RIGHT))

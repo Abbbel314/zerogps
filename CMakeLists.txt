@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.16)
 
-project(M5CardputerZeroCapLoRa1262GPS VERSION 1.0.0 LANGUAGES C CXX ASM)
+project(M5CardputerZeroCapLoRa1262GPS VERSION 1.1.0 LANGUAGES C CXX ASM)
 
 option(CAP_GPS_USE_SDL "Use LVGL's SDL backend and mock GPS receiver" ON)
 option(BUILD_TESTING "Build Cap-LoRa-1262-GPS tests" OFF)
@@ -149,6 +149,7 @@ if(CAP_GPS_USE_SDL)
 else()
     list(APPEND CAP_GPS_DOMAIN_CPP "${CAP_GPS_SRC_DIR}/gps/linux_serial_backend.cpp")
     list(APPEND CAP_GPS_HAL_CPP "${CAP_GPS_SRC_DIR}/hal/ext5v_power.cpp")
+    list(APPEND CAP_GPS_HAL_CPP "${CAP_GPS_SRC_DIR}/hal/grove_port.cpp")
 endif()
 
 add_executable(${CAP_GPS_BIN_NAME} ${CAP_GPS_APP_CPP} ${CAP_GPS_HAL_CPP} ${CAP_GPS_DOMAIN_CPP})

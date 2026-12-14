@@ -6,6 +6,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 PACKAGE_NAME="${PACKAGE_NAME:-m5cardputerzero-cap-lora-1262-gps}"
 PACKAGE_SUFFIX="${PACKAGE_SUFFIX:-m5stack1}"
+DEB_REVISION="${DEB_REVISION:-${PACKAGE_SUFFIX}}"
 DEB_ARCH="arm64"
 MAINTAINER="${MAINTAINER:-m5stack <m5stack@m5stack.com>}"
 PARALLEL="${PARALLEL:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}"
@@ -132,18 +133,18 @@ install -m 644 "${THIRD_PARTY_NOTICES_FILE}" \
 INSTALLED_SIZE="$(du -sk "${STAGE_DIR}/usr" | awk '{print $1}')"
 cat >"${STAGE_DIR}/DEBIAN/control" <<EOF
 Package: ${PACKAGE_NAME}
-Version: ${PACKAGE_VERSION}
+Version: ${PACKAGE_VERSION}-${DEB_REVISION}
 Section: utils
 Priority: optional
 Architecture: ${DEB_ARCH}
 Maintainer: ${MAINTAINER}
 Depends: libc6, libstdc++6, libgcc-s1, sudo
 Installed-Size: ${INSTALLED_SIZE}
-Description: Cap LoRa-1262 GPS application for M5CardputerZero APPLaunch
- GNSS position and receiver diagnostics for the Cap LoRa-1262 accessory.
+Description: GPS receiver viewer for M5CardputerZero APPLaunch
+ GNSS position and receiver diagnostics for Cap LoRa-1262 or Grove Unit GPS v1.1.
 EOF
 
-DEB_PATH="${DIST_DIR}/${PACKAGE_NAME}_${PACKAGE_VERSION}_${PACKAGE_SUFFIX}_${DEB_ARCH}.deb"
+DEB_PATH="${DIST_DIR}/${PACKAGE_NAME}_${PACKAGE_VERSION}-${DEB_REVISION}_${DEB_ARCH}.deb"
 dpkg-deb --build --root-owner-group "${STAGE_DIR}" "${DEB_PATH}"
 if [[ "$(dpkg-deb -f "${DEB_PATH}" Architecture)" != "${DEB_ARCH}" ]]; then
     echo "Generated package has an invalid architecture field." >&2

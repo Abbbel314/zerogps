@@ -52,7 +52,17 @@ void DetailsPanel::setStatus(const gps::GpsStatus& status)
     _hdop->setValue(view_format::dilution(status.data.hdopValid, status.data.hdop) + " / " +
                     view_format::dilution(status.data.pdopValid, status.data.pdop));
     _utc->setValue(view_format::utc(status.data.utc));
-    _uart->setValue(status.info.device.empty() ? "--" : status.info.device + " @ " + std::to_string(status.info.baud));
+    const std::string& device = status.info.device;
+    if (device.empty()) {
+        _uart->setValue("--");
+    } else {
+        const auto separator = device.find_last_of('/');
+        const std::string port = separator == std::string::npos ? device : device.substr(separator + 1);
+        const std::string& module = status.info.module;
+        const std::string name =
+            module == "CapLoRa" || module.rfind("UnitGPS", 0) == 0 ? module : std::string("Mock");
+        _uart->setValue(name + " " + port + "@" + std::to_string(status.info.baud));
+    }
 
     char sentences[48] = {};
     std::snprintf(sentences, sizeof(sentences), "%llu valid / %llu invalid",

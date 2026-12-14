@@ -1,12 +1,14 @@
 #include "gps/gps_backend.hpp"
 
 #include "hal/ext5v_power.hpp"
+#include "hal/grove_port.hpp"
 
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
@@ -23,12 +25,32 @@ namespace cap_gps::gps {
 namespace {
 
 constexpr const char* kDefaultDevice = "/dev/ttyS0";
-constexpr int kDefaultBaud           = 115200;
+constexpr int kCapBaud               = 115200;
+constexpr int kUnitV11Baud           = 115200;
+constexpr int kUnitV10Baud           = 9600;
 
 std::string envOrDefault(const char* name, const char* fallback)
 {
     const char* value = std::getenv(name);
     return value && value[0] != '\0' ? value : fallback;
+}
+
+unsigned int envUnsigned(const char* name, unsigned int fallback)
+{
+    const char* value    = std::getenv(name);
+    if (!value || value[0] == '\0') {
+        return fallback;
+    }
+    char* end                  = nullptr;
+    const unsigned long parsed = std::strtoul(value, &end, 10);
+    return end != value && parsed > 0 && parsed <= 60000 ? static_cast<unsigned int>(parsed) : fallback;
+}
+
+std::string lowercase(std::string value)
+{
+    std::transform(value.begin(), value.end(), value.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return value;
 }
 
 std::string readTextFile(const char* path)
@@ -66,6 +88,13 @@ bool occupiedByConsole(const std::string& device)
     return false;
 }
 
+speed_t speedForBaud(int baud)
+{
+    return baud == 9600 ? B9600 : B115200;
+}
+
+}  // namespace
+
 class LinuxSerialBackend final : public GpsBackend {
 public:
     ~LinuxSerialBackend() override
@@ -77,67 +106,41 @@ public:
     {
         close();
         error.clear();
-        _device = envOrDefault("CAP_GPS_UART_DEVICE", kDefaultDevice);
+        _device          = envOrDefault("CAP_GPS_UART_DEVICE", kDefaultDevice);
+        _source_mode     = lowercase(envOrDefault("CAP_GPS_SOURCE", "auto"));
+        _switch_after_ms = envUnsigned("CAP_GPS_GROVE_SWITCH_MS", 6000);
+        _baud_probe_ms   = envUnsigned("CAP_GPS_GROVE_BAUD_PROBE_MS", 4000);
+        _switch_failed   = false;
+        _baud_try        = 0;
 
         if (occupiedByConsole(_device)) {
             error = _device + " is assigned to the serial console; disable serial login before using GPS";
             return false;
         }
-        if (!_power.enable(error)) {
-            error = "Cap power enable failed: " + error;
-            return false;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(150));
 
-        spdlog::info("GPS backend: opening {} at {} 8N1 (read-only, nonblocking)", _device, kDefaultBaud);
-        _fd = ::open(_device.c_str(), O_RDONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
-        if (_fd < 0) {
-            error = "open " + _device + ": " + std::strerror(errno);
-            close();
-            return false;
-        }
-        if (::flock(_fd, LOCK_EX | LOCK_NB) < 0) {
-            error = "lock " + _device + ": " + std::strerror(errno);
-            close();
-            return false;
-        }
-        _locked = true;
-        if (::ioctl(_fd, TIOCEXCL) < 0) {
-            error = "request exclusive access to " + _device + ": " + std::strerror(errno);
-            close();
-            return false;
+        if (_source_mode == "grove") {
+            if (!switchToGrove(error)) {
+                return false;
+            }
+        } else {
+            _source = Source::Cap;
+            if (!_power.enable(error)) {
+                error = "Cap power enable failed: " + error;
+                return false;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(150));
+            if (!openPort(error)) {
+                return false;
+            }
+            if (!configureBaud(kCapBaud, error)) {
+                return false;
+            }
+            spdlog::info("GPS backend: ready on Cap receiver {} @ {} (EXT5V={}, SPI unused)", _device, kCapBaud,
+                         _power.path());
         }
 
-        if (::tcgetattr(_fd, &_previous_termios) < 0) {
-            error = "tcgetattr " + _device + ": " + std::strerror(errno);
-            close();
-            return false;
-        }
-        _have_previous_termios = true;
-
-        termios configuration = _previous_termios;
-        ::cfmakeraw(&configuration);
-        configuration.c_cflag |= CLOCAL | CREAD;
-        configuration.c_cflag &= static_cast<tcflag_t>(~(PARENB | CSTOPB | CSIZE));
-        configuration.c_cflag |= CS8;
-#ifdef CRTSCTS
-        configuration.c_cflag &= static_cast<tcflag_t>(~CRTSCTS);
-#endif
-        configuration.c_cc[VMIN]  = 0;
-        configuration.c_cc[VTIME] = 0;
-        if (::cfsetispeed(&configuration, B115200) < 0 || ::cfsetospeed(&configuration, B115200) < 0 ||
-            ::tcsetattr(_fd, TCSANOW, &configuration) < 0) {
-            error = "configure " + _device + " for 115200 8N1: " + std::strerror(errno);
-            close();
-            return false;
-        }
-        (void)::tcflush(_fd, TCIFLUSH);
-
-        info.backend = "Linux UART";
-        info.device  = _device;
-        info.baud    = kDefaultBaud;
-        info.mock    = false;
-        spdlog::info("GPS backend: ready on {} (EXT5V={}, SPI unused)", _device, _power.path());
+        _last_data_at = std::chrono::steady_clock::now();
+        fillInfo(info);
         return true;
     }
 
@@ -152,18 +155,88 @@ public:
 
         const ssize_t count = ::read(_fd, data, capacity);
         if (count > 0) {
+            _last_data_at = std::chrono::steady_clock::now();
             return {static_cast<std::size_t>(count), {}};
         }
-        if (count == 0 || errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR) {
-            return {};
+        if (count < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+            return {0, "read " + _device + ": " + std::strerror(errno)};
         }
-        return {0, "read " + _device + ": " + std::strerror(errno)};
+
+        probeOtherReceiver();
+        return {};
     }
 
     void close() noexcept override
     {
+        closePort();
+        _power.disable();
+        _grove.disable();
+    }
+
+    bool isOpen() const noexcept override
+    {
+        return _fd >= 0;
+    }
+
+private:
+    enum class Source { Cap, Grove };
+
+    bool openPort(std::string& error)
+    {
+        spdlog::info("GPS backend: opening {} 8N1 (read-only, nonblocking)", _device);
+        _fd = ::open(_device.c_str(), O_RDONLY | O_NOCTTY | O_NONBLOCK | O_CLOEXEC);
+        if (_fd < 0) {
+            error = "open " + _device + ": " + std::strerror(errno);
+            closePort();
+            return false;
+        }
+        if (::flock(_fd, LOCK_EX | LOCK_NB) < 0) {
+            error = "lock " + _device + ": " + std::strerror(errno);
+            closePort();
+            return false;
+        }
+        _locked = true;
+        if (::ioctl(_fd, TIOCEXCL) < 0) {
+            error = "request exclusive access to " + _device + ": " + std::strerror(errno);
+            closePort();
+            return false;
+        }
+        if (::tcgetattr(_fd, &_previous_termios) < 0) {
+            error = "tcgetattr " + _device + ": " + std::strerror(errno);
+            closePort();
+            return false;
+        }
+        _have_previous_termios = true;
+        return true;
+    }
+
+    bool configureBaud(int baud, std::string& error)
+    {
+        termios configuration = _previous_termios;
+        ::cfmakeraw(&configuration);
+        configuration.c_cflag |= CLOCAL | CREAD;
+        configuration.c_cflag &= static_cast<tcflag_t>(~(PARENB | CSTOPB | CSIZE));
+        configuration.c_cflag |= CS8;
+#ifdef CRTSCTS
+        configuration.c_cflag &= static_cast<tcflag_t>(~CRTSCTS);
+#endif
+        configuration.c_cc[VMIN]  = 0;
+        configuration.c_cc[VTIME] = 0;
+        const speed_t speed       = speedForBaud(baud);
+        if (::cfsetispeed(&configuration, speed) < 0 || ::cfsetospeed(&configuration, speed) < 0 ||
+            ::tcsetattr(_fd, TCSANOW, &configuration) < 0) {
+            error = "configure " + _device + " for " + std::to_string(baud) + " 8N1: " + std::strerror(errno);
+            closePort();
+            return false;
+        }
+        (void)::tcflush(_fd, TCIFLUSH);
+        _current_baud = baud;
+        return true;
+    }
+
+    void closePort() noexcept
+    {
         if (_fd >= 0) {
-            spdlog::info("GPS backend: closing {}", _device);
             if (_have_previous_termios) {
                 (void)::tcsetattr(_fd, TCSANOW, &_previous_termios);
             }
@@ -175,24 +248,88 @@ public:
         _fd                    = -1;
         _locked                = false;
         _have_previous_termios = false;
-        _power.disable();
     }
 
-    bool isOpen() const noexcept override
+    bool switchToGrove(std::string& error)
     {
-        return _fd >= 0;
+        closePort();
+        _power.disable();
+        error.clear();
+        if (!_grove.enable(error)) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        if (!openPort(error)) {
+            return false;
+        }
+        if (!configureBaud(kUnitV11Baud, error)) {
+            return false;
+        }
+        _source       = Source::Grove;
+        _baud_try     = 0;
+        _last_data_at = std::chrono::steady_clock::now();
+        spdlog::info("GPS backend: Unit GPS v1.1 candidate on Grove {} @ {} (GPIO4=UART, Grove 5V on)", _device,
+                     kUnitV11Baud);
+        return true;
     }
 
-private:
+    void probeOtherReceiver()
+    {
+        const auto now      = std::chrono::steady_clock::now();
+        const auto silent_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(now - _last_data_at).count();
+
+        if (_source_mode == "auto" && _source == Source::Cap && !_switch_failed &&
+            silent_ms >= static_cast<long long>(_switch_after_ms)) {
+            std::string error;
+            if (switchToGrove(error)) {
+                spdlog::info("GPS backend: no Cap NMEA for {} ms, switched to Grove Unit GPS", silent_ms);
+            } else {
+                _switch_failed = true;
+                spdlog::warn("GPS backend: Grove switch failed: {}", error);
+            }
+            return;
+        }
+
+        // Unit GPS v1.0 (AT6558) speaks 9600; v1.1 (AT6668) speaks 115200.
+        if (_source == Source::Grove && _baud_try == 0 &&
+            silent_ms >= static_cast<long long>(_baud_probe_ms)) {
+            std::string error;
+            if (configureBaud(kUnitV10Baud, error)) {
+                _baud_try     = 1;
+                _last_data_at = std::chrono::steady_clock::now();
+                spdlog::info("GPS backend: no NMEA at 115200, retrying Unit GPS v1.0 at 9600");
+            } else {
+                spdlog::warn("GPS backend: 9600 fallback failed: {}", error);
+            }
+        }
+    }
+
+    void fillInfo(ReceiverInfo& info) const
+    {
+        info.backend = "Linux UART";
+        info.device  = _device;
+        info.baud    = _current_baud;
+        info.mock    = false;
+        info.module  = _source == Source::Cap ? "CapLoRa" : (_baud_try == 0 ? "UnitGPS1.1" : "UnitGPS1.0");
+    }
+
     hal::Ext5vPower _power;
+    hal::GrovePort _grove;
     std::string _device{kDefaultDevice};
-    int _fd = -1;
+    std::string _source_mode{"auto"};
+    Source _source{Source::Cap};
+    int _fd                       = -1;
+    int _current_baud             = 0;
+    unsigned int _switch_after_ms = 6000;
+    unsigned int _baud_probe_ms   = 4000;
+    unsigned int _baud_try        = 0;
+    bool _switch_failed           = false;
+    std::chrono::steady_clock::time_point _last_data_at{};
     termios _previous_termios{};
     bool _have_previous_termios = false;
     bool _locked                = false;
 };
-
-}  // namespace
 
 std::unique_ptr<GpsBackend> makeLinuxSerialBackend()
 {
