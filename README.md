@@ -6,7 +6,7 @@ v1.1** receiver.
 
 Fork: https://github.com/Abbbel314/zerogps — pushes build an arm64 deb in CI;
 `tagged v*` releases publish the package as a downloadable asset.
-Ready-made package: https://github.com/Abbbel314/zerogps/releases/tag/v1.1.1
+Ready-made package: https://github.com/Abbbel314/zerogps/releases/download/v1.1.1/gps_1.1.1_arm64.deb
 
 ## Features
 
@@ -162,10 +162,12 @@ The package name is **identical** to the stock app
 (`1.1.1-m5stack1`). So a normal install replaces the stock binary in place:
 
 ```bash
-sudo dpkg -i dist/m5cardputerzero-cap-lora-1262-gps_1.1.1-m5stack1_arm64.deb
+sudo dpkg -i gps_1.1.1_arm64.deb
 ```
 
-Check what is installed first with
+The release asset is renamed to `gps_1.1.1_arm64.deb`; the Debian **package**
+name inside it stays `m5cardputerzero-cap-lora-1262-gps` so dpkg still upgrades
+the stock app. Check what is installed first with
 `dpkg -s m5cardputerzero-cap-lora-1262-gps | grep -E 'Package|Version'`.
 No Store action is needed; the Store will not upgrade it for you.
 Push a `v*` tag to run `.github/workflows/build-deb.yml`, which builds the same
