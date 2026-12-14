@@ -6,6 +6,7 @@ v1.1** receiver.
 
 Fork: https://github.com/Abbbel314/zerogps — pushes build an arm64 deb in CI;
 `tagged v*` releases publish the package as a downloadable asset.
+Ready-made package: https://github.com/Abbbel314/zerogps/releases/tag/v1.1.0
 
 ## Features
 
