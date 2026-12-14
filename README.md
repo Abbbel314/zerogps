@@ -1,7 +1,11 @@
-# Cap-LoRa-1262-GPS
+# Cap-LoRa-1262-GPS (ZeroGps fork)
 
 GNSS status viewer for M5Stack CardputerZero and the ATGM336H receiver built
-into the Cap LoRa-1262 accessory.
+into the Cap LoRa-1262 accessory, with auto-detection for a **Grove Unit GPS
+v1.1** receiver.
+
+Fork: https://github.com/Abbbel314/zerogps — pushes build an arm64 deb in CI;
+`tagged v*` releases publish the package as a downloadable asset.
 
 ## Features
 
