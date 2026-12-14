@@ -145,8 +145,8 @@ bool GrovePort::readGpioLine(int& value, std::string& error) const
     gpiohandle_request request{};
     request.lineoffsets[0] = _mux_line;
     request.lines          = 1;
-    request.lineflags      = GPIOHANDLE_REQUEST_INPUT;
-    std::strncpy(reinterpret_cast<char*>(request.consumer), "cpz-gps-probe", sizeof(request.consumer) - 1);
+    request.flags          = GPIOHANDLE_REQUEST_INPUT;
+    std::strncpy(request.consumer_label, "cpz-gps-probe", sizeof(request.consumer_label) - 1);
 
     bool ok = ::ioctl(chip_fd, GPIO_GET_LINEHANDLE_IOCTL, &request) >= 0;
     if (!ok) {
@@ -181,8 +181,9 @@ bool GrovePort::requestGpioOutput(int value, std::string& error)
     gpiohandle_request request{};
     request.lineoffsets[0] = _mux_line;
     request.lines          = 1;
-    request.lineflags      = GPIOHANDLE_REQUEST_OUTPUT | GPIO_HANDLE_ACTIVE_HIGH;
-    std::strncpy(reinterpret_cast<char*>(request.consumer), "cpz-gps-grove", sizeof(request.consumer) - 1);
+    request.flags          = GPIOHANDLE_REQUEST_OUTPUT;
+    request.default_values[0] = static_cast<std::uint8_t>(value != 0 ? 1 : 0);
+    std::strncpy(request.consumer_label, "cpz-gps-grove", sizeof(request.consumer_label) - 1);
 
     if (::ioctl(_chip_fd, GPIO_GET_LINEHANDLE_IOCTL, &request) < 0) {
         error = "request GPIO" + std::to_string(_mux_line) + " as output: " + std::strerror(errno);
