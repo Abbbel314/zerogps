@@ -60,7 +60,7 @@ void DetailsPanel::setStatus(const gps::GpsStatus& status)
         const std::string port = separator == std::string::npos ? device : device.substr(separator + 1);
         const std::string& module = status.info.module;
         const std::string name =
-            module == "CapLoRa" || module.rfind("UnitGPS", 0) == 0 ? module : std::string("Mock");
+            module == "Cap/UART" || module.rfind("UnitGPS", 0) == 0 ? module : std::string("Mock");
         _uart->setValue(name + " " + port + "@" + std::to_string(status.info.baud));
     }
 

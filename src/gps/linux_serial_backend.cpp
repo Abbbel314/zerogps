@@ -25,6 +25,7 @@ namespace cap_gps::gps {
 namespace {
 
 constexpr const char* kDefaultDevice = "/dev/ttyS0";
+constexpr const char* kDefaultConfig = "/etc/zerogps.conf";
 constexpr int kCapBaud               = 115200;
 constexpr int kUnitV11Baud           = 115200;
 constexpr int kUnitV10Baud           = 9600;
@@ -35,22 +36,66 @@ std::string envOrDefault(const char* name, const char* fallback)
     return value && value[0] != '\0' ? value : fallback;
 }
 
-unsigned int envUnsigned(const char* name, unsigned int fallback)
-{
-    const char* value    = std::getenv(name);
-    if (!value || value[0] == '\0') {
-        return fallback;
-    }
-    char* end                  = nullptr;
-    const unsigned long parsed = std::strtoul(value, &end, 10);
-    return end != value && parsed > 0 && parsed <= 60000 ? static_cast<unsigned int>(parsed) : fallback;
-}
-
 std::string lowercase(std::string value)
 {
     std::transform(value.begin(), value.end(), value.begin(),
                    [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     return value;
+}
+
+std::string trim(std::string value)
+{
+    const auto notSpace = [](unsigned char c) { return std::isspace(c) == 0; };
+    value.erase(value.begin(), std::find_if(value.begin(), value.end(), notSpace));
+    value.erase(std::find_if(value.rbegin(), value.rend(), notSpace).base(), value.end());
+    return value;
+}
+
+std::string readConfigValue(const std::string& path, const std::string& key)
+{
+    std::ifstream input(path);
+    if (!input) {
+        return {};
+    }
+    std::string line;
+    while (std::getline(input, line)) {
+        line = trim(line);
+        if (line.empty() || line[0] == '#' || line[0] == ';') {
+            continue;
+        }
+        const auto separator = line.find('=');
+        if (separator == std::string::npos) {
+            continue;
+        }
+        if (trim(line.substr(0, separator)) == key) {
+            return trim(line.substr(separator + 1));
+        }
+    }
+    return {};
+}
+
+// Environment wins over /etc/zerogps.conf so a one-off override still works.
+std::string setting(const std::string& config_path, const char* env_name, const char* config_key,
+                    const char* fallback)
+{
+    const char* env = std::getenv(env_name);
+    if (env && env[0] != '\0') {
+        return env;
+    }
+    const std::string value = readConfigValue(config_path, config_key);
+    return value.empty() ? fallback : value;
+}
+
+unsigned int settingUnsigned(const std::string& config_path, const char* env_name, const char* config_key,
+                             unsigned int fallback)
+{
+    const std::string text = setting(config_path, env_name, config_key, "");
+    if (text.empty()) {
+        return fallback;
+    }
+    char* end                  = nullptr;
+    const unsigned long parsed = std::strtoul(text.c_str(), &end, 10);
+    return end != text.c_str() && parsed > 0 && parsed <= 60000 ? static_cast<unsigned int>(parsed) : fallback;
 }
 
 std::string readTextFile(const char* path)
@@ -106,12 +151,15 @@ public:
     {
         close();
         error.clear();
-        _device          = envOrDefault("CAP_GPS_UART_DEVICE", kDefaultDevice);
-        _source_mode     = lowercase(envOrDefault("CAP_GPS_SOURCE", "auto"));
-        _switch_after_ms = envUnsigned("CAP_GPS_GROVE_SWITCH_MS", 6000);
-        _baud_probe_ms   = envUnsigned("CAP_GPS_GROVE_BAUD_PROBE_MS", 4000);
+        _config_path     = envOrDefault("CAP_GPS_CONFIG", kDefaultConfig);
+        _device          = setting(_config_path, "CAP_GPS_UART_DEVICE", "uart_device", kDefaultDevice);
+        _source_mode     = lowercase(setting(_config_path, "CAP_GPS_SOURCE", "source", "auto"));
+        _switch_after_ms = settingUnsigned(_config_path, "CAP_GPS_GROVE_SWITCH_MS", "grove_switch_ms", 6000);
+        _baud_probe_ms   = settingUnsigned(_config_path, "CAP_GPS_GROVE_BAUD_PROBE_MS", "grove_baud_probe_ms", 4000);
         _switch_failed   = false;
         _baud_try        = 0;
+        spdlog::info("GPS config: {} (source={}, device={}, switch={}ms, probe={}ms)", _config_path, _source_mode,
+                     _device, _switch_after_ms, _baud_probe_ms);
 
         if (occupiedByConsole(_device)) {
             error = _device + " is assigned to the serial console; disable serial login before using GPS";
@@ -311,11 +359,14 @@ private:
         info.device  = _device;
         info.baud    = _current_baud;
         info.mock    = false;
-        info.module  = _source == Source::Cap ? "CapLoRa" : (_baud_try == 0 ? "UnitGPS1.1" : "UnitGPS1.0");
+        // With a Cap CC1101 there is no Cap GNSS; the same UART may actually be a
+        // Grove Unit. Do not claim "CapLoRa" unless the user forces that source.
+        info.module = _source == Source::Cap ? "Cap/UART" : (_baud_try == 0 ? "UnitGPS1.1" : "UnitGPS1.0");
     }
 
     hal::Ext5vPower _power;
     hal::GrovePort _grove;
+    std::string _config_path{kDefaultConfig};
     std::string _device{kDefaultDevice};
     std::string _source_mode{"auto"};
     Source _source{Source::Cap};

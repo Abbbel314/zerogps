@@ -6,7 +6,7 @@ v1.1** receiver.
 
 Fork: https://github.com/Abbbel314/zerogps — pushes build an arm64 deb in CI;
 `tagged v*` releases publish the package as a downloadable asset.
-Ready-made package: https://github.com/Abbbel314/zerogps/releases/tag/v1.1.0
+Ready-made package: https://github.com/Abbbel314/zerogps/releases/tag/v1.1.1
 
 ## Features
 
@@ -89,15 +89,28 @@ UART mode and powers the Grove rail, then reads a Grove Unit GPS:
 | **Unit GPS v1.1 (U032-V11, AT6668)** | Grove 5 V on, GPIO4 low (UART) | **115200** |
 | Unit GPS v1.0 (U032, AT6558) | same Grove setup | 9600 (fallback after 4 s of silence) |
 
-The Details screen shows the detected receiver in the `UART` row, e.g.
-`UnitGPS1.1 ttyS0@115200`. Both Grove settings are restored when the app
-exits, so an I2C sensor can use the same port afterwards.
+The Details screen shows the active source in the `UART` row. When Grove is
+selected it shows `UnitGPS1.1 ttyS0@115200`; the Cap branch shows `Cap/UART`
+because a Cap CC1101 has no GNSS and the same UART may actually be a Grove
+Unit. Both Grove settings are restored when the app exits, so an I2C sensor can
+use the same port afterwards.
 
-Override the automatic behaviour with environment variables (set them in a
-wrapper or `/etc/zero-gps.conf` sourced by the launcher):
+The package installs `/etc/zerogps.conf` as a conffile. This is the supported
+way to pin the source (for example **Cap CC1101 + Grove Unit GPS**):
+
+```ini
+source=grove
+```
+
+Edit it with `sudoedit /etc/zerogps.conf`, then reopen the app. `auto` keeps
+the Cap-first behaviour; `grove` explicitly powers Grove 5 V and switches GPIO4
+to UART on every start, so it does not depend on the port's previous state.
+
+Environment variables override the config file (one-off testing):
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `CAP_GPS_CONFIG` | `/etc/zerogps.conf` | Config file path |
 | `CAP_GPS_SOURCE` | `auto` | `cap`, `grove`, or `auto` |
 | `CAP_GPS_UART_DEVICE` | `/dev/ttyS0` | UART device node |
 | `CAP_GPS_GROVE_SWITCH_MS` | `6000` | Silence before switching from Cap to Grove |
@@ -139,17 +152,17 @@ To package natively on a CardputerZero instead, run:
 The generated package is written to `dist/`:
 
 ```text
-dist/m5cardputerzero-cap-lora-1262-gps_1.1.0-m5stack1_arm64.deb
+dist/m5cardputerzero-cap-lora-1262-gps_1.1.1-m5stack1_arm64.deb
 ```
 
 ### Upgrading the stock GPS app
 
 The package name is **identical** to the stock app
 (`m5cardputerzero-cap-lora-1262-gps`), and this fork reports a higher version
-(`1.1.0-m5stack1`). So a normal install replaces the stock binary in place:
+(`1.1.1-m5stack1`). So a normal install replaces the stock binary in place:
 
 ```bash
-sudo dpkg -i dist/m5cardputerzero-cap-lora-1262-gps_1.1.0-m5stack1_arm64.deb
+sudo dpkg -i dist/m5cardputerzero-cap-lora-1262-gps_1.1.1-m5stack1_arm64.deb
 ```
 
 Check what is installed first with

@@ -130,6 +130,25 @@ install -m 644 "${LICENSE_FILE}" "${STAGE_DIR}/usr/share/doc/${PACKAGE_NAME}/LIC
 install -m 644 "${THIRD_PARTY_NOTICES_FILE}" \
     "${STAGE_DIR}/usr/share/doc/${PACKAGE_NAME}/THIRD_PARTY_NOTICES.md"
 
+cat >"${STAGE_DIR}/etc/zerogps.conf" <<'EOF'
+# ZeroGps receiver source: auto, cap, or grove.
+#   auto  - try the Cap UART first, switch to Grove after grove_switch_ms of silence
+#   cap   - always use the Cap / direct UART (label: Cap/UART)
+#   grove - always power Grove 5V, switch GPIO4 to UART, label: UnitGPS1.1/1.0
+source=auto
+
+# UART device node.
+uart_device=/dev/ttyS0
+
+# auto: milliseconds of Cap silence before switching to the Grove port.
+grove_switch_ms=6000
+
+# grove: milliseconds at 115200 before falling back to 9600 (Unit GPS v1.0).
+grove_baud_probe_ms=4000
+EOF
+chmod 644 "${STAGE_DIR}/etc/zerogps.conf"
+printf "%s\n" "/etc/zerogps.conf" >"${STAGE_DIR}/DEBIAN/conffiles"
+
 INSTALLED_SIZE="$(du -sk "${STAGE_DIR}/usr" | awk '{print $1}')"
 cat >"${STAGE_DIR}/DEBIAN/control" <<EOF
 Package: ${PACKAGE_NAME}
